@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONFIGURATION="${CONFIGURATION:-RelWithDebInfo}"
+PLUGIN_NAME="aura-clip-trigger"
+PLUGIN_BUNDLE="${PROJECT_ROOT}/build_macos/${CONFIGURATION}/${PLUGIN_NAME}.plugin"
+OBS_PLUGIN_DIR="${HOME}/Library/Application Support/obs-studio/plugins"
+
+usage() {
+  cat <<EOF
+Usage: scripts/run-macos-local [--build]
+
+Copies the local macOS plugin bundle into the OBS user plugin directory and restarts OBS.
+
+Options:
+  --build   Run cmake configure/build before installing the plugin.
+
+Environment:
+  CONFIGURATION  Build configuration to install. Default: RelWithDebInfo
+EOF
+}
+
+build_plugin=0
+
+restart_obs() {
+  if pgrep -x OBS >/dev/null 2>&1; then
+    echo "Restarting OBS..."
+    osascript -e 'tell application "OBS" to quit' >/dev/null 2>&1 || true
+
+    for _ in {1..20}; do
+      if ! pgrep -x OBS >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.5
+    done
+
+    if pgrep -x OBS >/dev/null 2>&1; then
+      echo "OBS is still running. Close OBS manually, then run this script again." >&2
+      exit 1
+    fi
+  fi
+
+  open -a OBS
+}
+
+while (($#)); do
+  case "$1" in
+    --build)
+      build_plugin=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "scripts/run-macos-local only supports macOS." >&2
+  exit 2
+fi
+
+if ((build_plugin)); then
+  cmake -S "${PROJECT_ROOT}" --preset macos
+  cmake --build "${PROJECT_ROOT}/build_macos" --config "${CONFIGURATION}"
+fi
+
+if [[ ! -d "${PLUGIN_BUNDLE}" ]]; then
+  echo "Plugin bundle not found: ${PLUGIN_BUNDLE}" >&2
+  echo "Run: cmake -S . --preset macos && cmake --build --preset macos" >&2
+  echo "Or:  scripts/run-macos-local --build" >&2
+  exit 1
+fi
+
+mkdir -p "${OBS_PLUGIN_DIR}"
+rm -rf "${OBS_PLUGIN_DIR}/${PLUGIN_NAME}.plugin"
+cp -R "${PLUGIN_BUNDLE}" "${OBS_PLUGIN_DIR}/"
+
+echo "Installed ${PLUGIN_NAME}.plugin to:"
+echo "${OBS_PLUGIN_DIR}"
+
+restart_obs
