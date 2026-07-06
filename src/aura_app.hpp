@@ -10,7 +10,7 @@
 #include "storage/recent_history_store.hpp"
 #include "ui/aura_dialog.hpp"
 
-#include <memory>
+#include <QPointer>
 
 class AuraApp {
 public:
@@ -38,5 +38,5 @@ private:
 	ObsMediaSourceAdapter mediaSourceAdapter_;
 	ObsHotkeyAdapter hotkeyAdapter_;
 	PlaybackController playbackController_;
-	std::unique_ptr<AuraDialog> dialog_;
+	QPointer<AuraDialog> dialog_;
 };

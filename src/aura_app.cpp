@@ -18,8 +18,10 @@ AuraApp::AuraApp()
 
 AuraApp::~AuraApp()
 {
-	if (dialog_)
-		dialog_->close();
+	if (dialog_) {
+		delete dialog_.data();
+		dialog_.clear();
+	}
 }
 
 bool AuraApp::load()
@@ -40,7 +42,7 @@ void AuraApp::openDialogCallback(void *data)
 void AuraApp::openDialog()
 {
 	if (!dialog_) {
-		dialog_ = std::make_unique<AuraDialog>(static_cast<QWidget *>(obs_frontend_get_main_window()));
+		dialog_ = new AuraDialog(static_cast<QWidget *>(obs_frontend_get_main_window()));
 		dialog_->setSaveCallback([this](const AuraConfig &config) { handleSaveSettings(config); });
 		dialog_->setTestCallback([this](const AuraConfig &config) { handleTestRandomClip(config); });
 		dialog_->setCreateAuraSourceCallback([this](const AuraConfig &config) { handleCreateAuraSource(config); });
