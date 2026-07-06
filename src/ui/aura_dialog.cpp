@@ -4,16 +4,143 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFocusEvent>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSize>
+#include <QStyle>
 #include <QVariant>
 #include <QVBoxLayout>
 
 #include <utility>
+
+namespace {
+constexpr const char *kRecordShortcutPlaceholder = "Record shortcut";
+constexpr const char *kRecordingShortcutPlaceholder = "Recording...";
+
+uint32_t translateQtKeyboardEventModifiers(Qt::KeyboardModifiers modifiers)
+{
+	uint32_t obsModifiers = INTERACT_NONE;
+
+	if (modifiers.testFlag(Qt::ShiftModifier))
+		obsModifiers |= INTERACT_SHIFT_KEY;
+	if (modifiers.testFlag(Qt::AltModifier))
+		obsModifiers |= INTERACT_ALT_KEY;
+#ifdef __APPLE__
+	if (modifiers.testFlag(Qt::ControlModifier))
+		obsModifiers |= INTERACT_COMMAND_KEY;
+	if (modifiers.testFlag(Qt::MetaModifier))
+		obsModifiers |= INTERACT_CONTROL_KEY;
+#else
+	if (modifiers.testFlag(Qt::ControlModifier))
+		obsModifiers |= INTERACT_CONTROL_KEY;
+	if (modifiers.testFlag(Qt::MetaModifier))
+		obsModifiers |= INTERACT_COMMAND_KEY;
+#endif
+
+	return obsModifiers;
+}
+
+class HotkeyRecorderEdit : public QLineEdit {
+public:
+	using RecordCallback = std::function<void(obs_key_combination_t)>;
+
+	explicit HotkeyRecorderEdit(QWidget *parent = nullptr) : QLineEdit(parent)
+	{
+		setPlaceholderText(kRecordShortcutPlaceholder);
+		setMinimumWidth(300);
+		setAttribute(Qt::WA_InputMethodEnabled, false);
+#ifdef __APPLE__
+		setReadOnly(true);
+#endif
+	}
+
+	void setRecordCallback(RecordCallback callback) { callback_ = std::move(callback); }
+
+	void finishRecording()
+	{
+		if (text().trimmed().isEmpty())
+			clear();
+		setRecording(false);
+	}
+
+protected:
+	void focusInEvent(QFocusEvent *event) override
+	{
+		QLineEdit::focusInEvent(event);
+		setRecording(true);
+	}
+
+	void focusOutEvent(QFocusEvent *event) override
+	{
+		QLineEdit::focusOutEvent(event);
+		finishRecording();
+	}
+
+	void mousePressEvent(QMouseEvent *event) override
+	{
+		QLineEdit::mousePressEvent(event);
+		setRecording(true);
+	}
+
+	void keyPressEvent(QKeyEvent *event) override
+	{
+		setRecording(true);
+
+		if (event->isAutoRepeat()) {
+			event->accept();
+			return;
+		}
+
+		obs_key_combination_t binding = {};
+		switch (event->key()) {
+		case Qt::Key_Shift:
+		case Qt::Key_Control:
+		case Qt::Key_Alt:
+		case Qt::Key_Meta:
+			binding.key = OBS_KEY_NONE;
+			break;
+#ifdef __APPLE__
+		case Qt::Key_CapsLock:
+			binding.key = obs_key_from_virtual_key(57);
+			break;
+#endif
+		default:
+			binding.key = obs_key_from_virtual_key(event->nativeVirtualKey());
+			break;
+		}
+
+		binding.modifiers = translateQtKeyboardEventModifiers(event->modifiers());
+		if (!obs_key_combination_is_empty(binding) && callback_) {
+			callback_(binding);
+			finishRecording();
+		}
+
+		event->accept();
+	}
+
+private:
+	void setRecording(bool recording)
+	{
+		recording_ = recording;
+		setPlaceholderText(recording_ ? kRecordingShortcutPlaceholder : kRecordShortcutPlaceholder);
+	}
+
+	RecordCallback callback_;
+	bool recording_ = false;
+};
+
+HotkeyRecorderEdit *hotkeyRecorder(QLineEdit *edit)
+{
+	return static_cast<HotkeyRecorderEdit *>(edit);
+}
+}
 
 AuraDialog::AuraDialog(QWidget *parent) : QDialog(parent)
 {
@@ -94,10 +221,16 @@ AuraDialog::AuraDialog(QWidget *parent) : QDialog(parent)
 	auto *hotkeyRow = new QWidget(this);
 	auto *hotkeyLayout = new QHBoxLayout(hotkeyRow);
 	hotkeyLayout->setContentsMargins(0, 0, 0, 0);
-	hotkeyStatusLabel_ = new QLabel("Hotkey not configured", hotkeyRow);
-	openHotkeysButton_ = new QPushButton("Open OBS Hotkeys", hotkeyRow);
-	hotkeyLayout->addWidget(hotkeyStatusLabel_, 1);
-	hotkeyLayout->addWidget(openHotkeysButton_);
+	auto *hotkeyEdit = new HotkeyRecorderEdit(hotkeyRow);
+	hotkeyEdit_ = hotkeyEdit;
+	clearHotkeyButton_ = new QPushButton(hotkeyRow);
+	clearHotkeyButton_->setAccessibleName("Clear shortcut");
+	clearHotkeyButton_->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
+	clearHotkeyButton_->setIconSize(QSize(14, 14));
+	clearHotkeyButton_->setToolTip("Clear shortcut");
+	clearHotkeyButton_->setFixedSize(32, 28);
+	hotkeyLayout->addWidget(hotkeyEdit_, 1);
+	hotkeyLayout->addWidget(clearHotkeyButton_);
 	formLayout->addRow("Hotkey", hotkeyRow);
 
 	auto *statusHeader = new QLabel("Status", this);
@@ -124,7 +257,12 @@ AuraDialog::AuraDialog(QWidget *parent) : QDialog(parent)
 	connect(saveButton_, &QPushButton::clicked, this, [this]() { saveSettings(); });
 	connect(testButton_, &QPushButton::clicked, this, [this]() { testRandomClip(); });
 	connect(createAuraSourceButton_, &QPushButton::clicked, this, [this]() { createAuraSource(); });
-	connect(openHotkeysButton_, &QPushButton::clicked, this, [this]() { openHotkeys(); });
+	connect(clearHotkeyButton_, &QPushButton::clicked, this, [this]() {
+		hotkeyRecorder(hotkeyEdit_)->finishRecording();
+		hotkeyEdit_->clearFocus();
+		clearHotkey();
+	});
+	hotkeyEdit->setRecordCallback([this](obs_key_combination_t binding) { recordHotkey(binding); });
 	connect(folderEdit_, &QLineEdit::editingFinished, this, [this]() { updateClipCount(); });
 	connect(avoidRecentRepeatsCheck_, &QCheckBox::toggled, this, [this]() { syncRecentLimitEnabled(); });
 	connect(scenePlacementCombo_, &QComboBox::currentIndexChanged, this,
@@ -175,9 +313,13 @@ void AuraDialog::setStatus(const PlaybackStatus &status)
 	testButton_->setEnabled(!isPlaying);
 }
 
-void AuraDialog::setHotkeyConfigured(bool configured)
+void AuraDialog::setHotkeyText(const QString &text)
 {
-	hotkeyStatusLabel_->setText(configured ? "Hotkey configured" : "Hotkey not configured");
+	const bool hasHotkey = !text.trimmed().isEmpty();
+	hotkeyEdit_->setText(hasHotkey ? text : "");
+	if (!hasHotkey)
+		hotkeyRecorder(hotkeyEdit_)->finishRecording();
+	clearHotkeyButton_->setVisible(hasHotkey);
 }
 
 void AuraDialog::setSaveCallback(SaveCallback callback)
@@ -198,6 +340,16 @@ void AuraDialog::setCreateAuraSourceCallback(CreateAuraSourceCallback callback)
 void AuraDialog::setOpenHotkeysCallback(OpenHotkeysCallback callback)
 {
 	openHotkeysCallback_ = std::move(callback);
+}
+
+void AuraDialog::setHotkeyRecordCallback(HotkeyRecordCallback callback)
+{
+	hotkeyRecordCallback_ = std::move(callback);
+}
+
+void AuraDialog::setClearHotkeyCallback(ClearHotkeyCallback callback)
+{
+	clearHotkeyCallback_ = std::move(callback);
 }
 
 void AuraDialog::setScanCallback(ScanCallback callback)
@@ -237,6 +389,18 @@ void AuraDialog::openHotkeys()
 {
 	if (openHotkeysCallback_)
 		openHotkeysCallback_();
+}
+
+void AuraDialog::recordHotkey(obs_key_combination_t binding)
+{
+	if (hotkeyRecordCallback_)
+		hotkeyRecordCallback_(binding);
+}
+
+void AuraDialog::clearHotkey()
+{
+	if (clearHotkeyCallback_)
+		clearHotkeyCallback_();
 }
 
 void AuraDialog::updateClipCount()

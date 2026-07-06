@@ -27,6 +27,9 @@ private:
 	void handleTestRandomClip(const AuraConfig &config);
 	void handleCreateAuraSource(const AuraConfig &config);
 	void handleOpenHotkeys();
+	void handleObsHotkey();
+	void handleSetHotkey(obs_key_combination_t binding);
+	void handleClearHotkey();
 	void handlePlaybackStatus(const PlaybackStatus &status);
 	void refreshDialogHotkeyStatus();
 

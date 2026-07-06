@@ -135,8 +135,17 @@ void PlaybackController::onMediaEnded(void *data, calldata_t *params)
 {
 	(void)params;
 	auto *controller = static_cast<PlaybackController *>(data);
-	if (controller)
-		controller->completePlayback();
+	if (!controller)
+		return;
+
+	if (!obs_in_task_thread(OBS_TASK_UI)) {
+		obs_queue_task(
+			OBS_TASK_UI, [](void *param) { static_cast<PlaybackController *>(param)->completePlayback(); }, controller,
+			false);
+		return;
+	}
+
+	controller->completePlayback();
 }
 
 void PlaybackController::publish(PlaybackStatus status)

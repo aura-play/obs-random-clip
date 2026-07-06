@@ -5,6 +5,8 @@
 #include "core/playback_state.hpp"
 #include "ui/status_presenter.hpp"
 
+#include <obs.h>
+
 #include <QDialog>
 
 #include <functional>
@@ -24,6 +26,8 @@ public:
 	using TestCallback = std::function<void(const AuraConfig &)>;
 	using CreateAuraSourceCallback = std::function<void(const AuraConfig &)>;
 	using OpenHotkeysCallback = std::function<void()>;
+	using HotkeyRecordCallback = std::function<void(obs_key_combination_t)>;
+	using ClearHotkeyCallback = std::function<void()>;
 	using ScanCallback = std::function<ClipScanResult(const std::string &)>;
 
 	explicit AuraDialog(QWidget *parent = nullptr);
@@ -31,11 +35,13 @@ public:
 	void setConfig(const AuraConfig &config);
 	AuraConfig config() const;
 	void setStatus(const PlaybackStatus &status);
-	void setHotkeyConfigured(bool configured);
+	void setHotkeyText(const QString &text);
 	void setSaveCallback(SaveCallback callback);
 	void setTestCallback(TestCallback callback);
 	void setCreateAuraSourceCallback(CreateAuraSourceCallback callback);
 	void setOpenHotkeysCallback(OpenHotkeysCallback callback);
+	void setHotkeyRecordCallback(HotkeyRecordCallback callback);
+	void setClearHotkeyCallback(ClearHotkeyCallback callback);
 	void setScanCallback(ScanCallback callback);
 
 private:
@@ -44,6 +50,8 @@ private:
 	void testRandomClip();
 	void createAuraSource();
 	void openHotkeys();
+	void recordHotkey(obs_key_combination_t binding);
+	void clearHotkey();
 	void updateClipCount();
 	void syncRecentLimitEnabled();
 	void syncScenePlacementControls();
@@ -62,7 +70,8 @@ private:
 	QRadioButton *hideAfterPlaybackRadio_ = nullptr;
 	QRadioButton *keepAfterPlaybackRadio_ = nullptr;
 	QCheckBox *restartOnTriggerCheck_ = nullptr;
-	QLabel *hotkeyStatusLabel_ = nullptr;
+	QLineEdit *hotkeyEdit_ = nullptr;
+	QPushButton *clearHotkeyButton_ = nullptr;
 	QPushButton *openHotkeysButton_ = nullptr;
 	QLabel *statusStateLabel_ = nullptr;
 	QLabel *statusDetailLabel_ = nullptr;
@@ -73,6 +82,8 @@ private:
 	TestCallback testCallback_;
 	CreateAuraSourceCallback createAuraSourceCallback_;
 	OpenHotkeysCallback openHotkeysCallback_;
+	HotkeyRecordCallback hotkeyRecordCallback_;
+	ClearHotkeyCallback clearHotkeyCallback_;
 	ScanCallback scanCallback_;
 	StatusPresenter statusPresenter_;
 };

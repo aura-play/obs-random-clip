@@ -1,10 +1,18 @@
 #include "aura_app.hpp"
 
 #include <obs-frontend-api.h>
+#include <obs.h>
 #include <plugin-support.h>
 
 #include <QMessageBox>
 #include <QWidget>
+
+namespace {
+struct QueuedPlaybackStatus {
+	AuraApp *app = nullptr;
+	PlaybackStatus status;
+};
+}
 
 AuraApp::AuraApp()
 	: playbackController_(configStore_,
@@ -27,7 +35,10 @@ AuraApp::~AuraApp()
 bool AuraApp::load()
 {
 	obs_frontend_add_tools_menu_item("Aura Clip Trigger", &AuraApp::openDialogCallback, this);
-	hotkeyAdapter_.registerHotkey([this]() { playbackController_.trigger(TriggerSource::ObsHotkey); });
+	hotkeyAdapter_.registerHotkey([this]() {
+		obs_queue_task(
+			OBS_TASK_UI, [](void *data) { static_cast<AuraApp *>(data)->handleObsHotkey(); }, this, false);
+	});
 	playbackController_.setStatusCallback([this](const PlaybackStatus &status) { handlePlaybackStatus(status); });
 	return true;
 }
@@ -47,6 +58,8 @@ void AuraApp::openDialog()
 		dialog_->setTestCallback([this](const AuraConfig &config) { handleTestRandomClip(config); });
 		dialog_->setCreateAuraSourceCallback([this](const AuraConfig &config) { handleCreateAuraSource(config); });
 		dialog_->setOpenHotkeysCallback([this]() { handleOpenHotkeys(); });
+		dialog_->setHotkeyRecordCallback([this](obs_key_combination_t binding) { handleSetHotkey(binding); });
+		dialog_->setClearHotkeyCallback([this]() { handleClearHotkey(); });
 		dialog_->setScanCallback([this](const std::string &folder) { return clipScanner_.scan(folder); });
 		dialog_->setStatus(playbackController_.currentStatus());
 	}
@@ -115,10 +128,40 @@ void AuraApp::handleOpenHotkeys()
 	refreshDialogHotkeyStatus();
 }
 
+void AuraApp::handleObsHotkey()
+{
+	playbackController_.trigger(TriggerSource::ObsHotkey);
+}
+
+void AuraApp::handleSetHotkey(obs_key_combination_t binding)
+{
+	if (hotkeyAdapter_.setBinding(binding))
+		refreshDialogHotkeyStatus();
+}
+
+void AuraApp::handleClearHotkey()
+{
+	hotkeyAdapter_.clearBinding();
+	refreshDialogHotkeyStatus();
+}
+
 void AuraApp::handlePlaybackStatus(const PlaybackStatus &status)
 {
 	if (!dialog_)
 		return;
+
+	if (!obs_in_task_thread(OBS_TASK_UI)) {
+		auto *queued = new QueuedPlaybackStatus{this, status};
+		obs_queue_task(
+			OBS_TASK_UI,
+			[](void *data) {
+				auto *queued = static_cast<QueuedPlaybackStatus *>(data);
+				queued->app->handlePlaybackStatus(queued->status);
+				delete queued;
+			},
+			queued, false);
+		return;
+	}
 
 	dialog_->setStatus(status);
 	refreshDialogHotkeyStatus();
@@ -129,5 +172,5 @@ void AuraApp::refreshDialogHotkeyStatus()
 	if (!dialog_)
 		return;
 
-	dialog_->setHotkeyConfigured(hotkeyAdapter_.isConfigured());
+	dialog_->setHotkeyText(QString::fromStdString(hotkeyAdapter_.displayText()));
 }
